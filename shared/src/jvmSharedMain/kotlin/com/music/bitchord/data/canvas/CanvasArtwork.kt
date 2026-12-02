@@ -40,9 +40,10 @@ data class CanvasArtwork(
     /**
      * Whether this clip really belongs to the track we asked about.
      *
-     * Title and artists must match exactly once punctuation, case and accents
-     * are stripped — a near miss here is a different song by the same artist,
-     * which is the one failure mode users notice. The album is only held to
+     * Title and album agree when one contains the other once punctuation, case
+     * and accents are stripped ("Song (feat. X)" is "Song"; "MY WORLD - The 3rd
+     * Mini Album" is "MY WORLD"). Artists must all be credited exactly — a wrong
+     * artist is the failure mode users notice. The album is only held to
      * that standard when both sides know it: BitChord resolves a track's album
      * asynchronously after the player opens, and a track queued from search
      * may never get one, so requiring it outright would mean no canvas at all
@@ -50,7 +51,7 @@ data class CanvasArtwork(
      */
     fun matches(wantTitle: String, wantArtist: String, wantAlbum: String?): Boolean {
         val titleOk = title == null || wantTitle.isBlank() ||
-            title.normalizeForMatch() == wantTitle.normalizeForMatch()
+            fuzzyEquals(title.normalizeForMatch(), wantTitle.normalizeForMatch())
 
         val titleArtists = splitArtists(wantArtist)
         val ourArtists = splitArtists(artist.orEmpty())
@@ -59,12 +60,18 @@ data class CanvasArtwork(
                 titleArtists.all { want -> ourArtists.any { it == want } })
 
         val albumOk = album.isNullOrBlank() || wantAlbum.isNullOrBlank() ||
-            album.normalizeForMatch().withoutReleaseSuffix() ==
-                wantAlbum.normalizeForMatch().withoutReleaseSuffix()
+            fuzzyEquals(
+                album.normalizeForMatch().withoutReleaseSuffix(),
+                wantAlbum.normalizeForMatch().withoutReleaseSuffix(),
+            )
 
         return titleOk && artistOk && albumOk
     }
 }
+
+/** Equal, or one contains the other. Containment needs both sides non-blank, or "" matches anything. */
+private fun fuzzyEquals(a: String, b: String): Boolean =
+    a == b || (a.isNotBlank() && b.isNotBlank() && (a.contains(b) || b.contains(a)))
 
 /**
  * Apple tags releases with their format — "TUNNEL VISION - EP", "GOTCHA -
@@ -86,6 +93,9 @@ fun String.normalizeForMatch(): String =
     Normalizer.normalize(this, Normalizer.Form.NFD)
         .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
         .lowercase(Locale.ROOT)
+        // NFD leaves these whole, and the strip below would turn "nævis" into "n vis".
+        .replace("æ", "ae").replace("œ", "oe").replace("ß", "ss")
+        .replace("ø", "o").replace("ł", "l").replace("đ", "d")
         .replace(Regex("[^a-z0-9\\s]"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
