@@ -3,15 +3,18 @@ package com.music.bitchord.data.canvas
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.Http
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.util.Base64
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Apple Music's motion artwork — the animated sleeves the web player shows on
@@ -43,7 +46,7 @@ object AppleMusicCanvas {
         Locale.getDefault().country.takeIf { it.length == 2 }?.lowercase(Locale.ROOT) ?: "us"
     }
 
-    fun search(title: String, artist: String, album: String?): CanvasArtwork? {
+    fun search(title: String, artist: String, album: String?, durationMs: Long? = null): CanvasArtwork? {
         val bearer = token() ?: return null
 
         // The catalog search is term-based, so fold everything we know into
@@ -73,6 +76,26 @@ object AppleMusicCanvas {
             ?.get("data")?.jsonArray
             ?: return null
 
+        return pickFromHits(hits, title, artist, album, durationMs) { albumId, songName, songArtist ->
+            // Current token, not [bearer]: the search itself may have rotated it.
+            token()?.let { fetchAlbum(albumId, it, songName, songArtist) }
+        }
+    }
+
+    /**
+     * The first ranked hit that survives every check. A hit that fails one is
+     * skipped, not fatal: the next-best Apple hit may be the right recording.
+     * The checks are the same ones the repository applies afterwards, run here
+     * so a rejected top hit can't hide a good one behind it.
+     */
+    internal fun pickFromHits(
+        hits: Iterable<JsonElement>,
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long?,
+        fetchAlbum: (albumId: String, songName: String?, songArtist: String?) -> CanvasArtwork?,
+    ): CanvasArtwork? {
         val ranked = hits.mapNotNull { hit ->
             val song = hit as? JsonObject ?: return@mapNotNull null
             val score = score(song, title, artist, album) ?: return@mapNotNull null
@@ -89,6 +112,13 @@ object AppleMusicCanvas {
             val songArtist = attributes["artistName"]?.jsonPrimitive?.contentOrNull
             val albumName = attributes["albumName"]?.jsonPrimitive?.contentOrNull
 
+            val candidate = CanvasArtwork("", null, songName, songArtist, albumName)
+            val foundMs = attributes["durationInMillis"]?.jsonPrimitive?.longOrNull
+            if (!candidate.matches(title, artist, album) || !durationAgrees(foundMs, durationMs)) {
+                Log.d(TAG, "skipping '$songName' by '$songArtist': not this recording")
+                continue
+            }
+
             // Some searches already carry the motion artwork inline, which
             // saves the album round trip entirely.
             attributes["editorialVideo"]?.jsonObject?.let { video ->
@@ -103,9 +133,17 @@ object AppleMusicCanvas {
             }
 
             val albumId = albumId(song) ?: continue
-            fetchAlbum(albumId, bearer, songName, songArtist)?.let { return it }
+            fetchAlbum(albumId, songName, songArtist)
+                ?.takeIf { it.matches(title, artist, album) }
+                ?.let { return it }
         }
         return null
+    }
+
+    /** A duration the two sides cannot agree on means the hit is a different recording. */
+    internal fun durationAgrees(foundMs: Long?, wantMs: Long?, toleranceMs: Long = 10_000L): Boolean {
+        if (foundMs == null || wantMs == null || foundMs <= 0L || wantMs <= 0L) return true
+        return abs(foundMs - wantMs) <= toleranceMs
     }
 
     /**
@@ -177,7 +215,7 @@ object AppleMusicCanvas {
      * outright. Artist is a gate rather than a score: a clip credited to
      * someone else is never the right one, however well the title reads.
      */
-    private fun score(
+    internal fun score(
         song: JsonObject,
         title: String,
         artist: String,
@@ -216,26 +254,30 @@ object AppleMusicCanvas {
         if (!album.isNullOrBlank() && hitAlbum.isNotBlank()) {
             val wantAlbum = album.normalizeForMatch()
             val gotAlbum = hitAlbum.normalizeForMatch()
-            score += when {
+            // Both can fold to nothing (non-Latin names); "" must not count as a match.
+            if (wantAlbum.isNotBlank() && gotAlbum.isNotBlank()) score += when {
                 gotAlbum == wantAlbum -> 20
                 gotAlbum.contains(wantAlbum) || wantAlbum.contains(gotAlbum) -> 10
                 else -> 0
             }
         }
 
-        // A "(Deluxe)" or "(Remastered)" on one side only is a different
-        // master of the same track, and often a different clip.
-        for (word in EDITION_WORDS) {
-            val inWanted = title.contains(word, ignoreCase = true)
-            val inHit = hitName.contains(word, ignoreCase = true)
-            if (inWanted && inHit) score += 5 else if (inHit) score -= 3
-        }
+        return score + editionScore("$title ${album.orEmpty()}", "$hitName $hitAlbum")
+    }
 
-        return score
+    /**
+     * A "(Deluxe)" or "(Remastered)" on the hit's side only is a different
+     * master of the same track, and often a different clip. Whole words across
+     * name and album, so "Remixed" or "Editorial" don't count as "remix"/"edit".
+     */
+    internal fun editionScore(wanted: String, hit: String): Int {
+        fun editions(text: String) = text.normalizeForMatch().split(' ').filter { it in EDITION_WORDS }.toSet()
+        val inWanted = editions(wanted)
+        return editions(hit).sumOf { if (it in inWanted) 5 else -3 }
     }
 
     private val EDITION_WORDS =
-        listOf("deluxe", "expanded", "remastered", "remix", "version", "edit", "mix", "bonus")
+        setOf("deluxe", "expanded", "remastered", "remix", "version", "edit", "mix", "bonus")
 
     /**
      * Editorial playlists and radio mixes have motion artwork of their own,
@@ -401,32 +443,42 @@ object AppleMusicCanvas {
     /**
      * An authenticated catalog read. A 401 means the token we picked out of
      * the bundle isn't the one this endpoint honours, so it is struck off and
-     * the next lookup re-scrapes and picks a different one — the alternative
-     * is being locked out until the app restarts.
+     * the request is retried once, immediately, on a freshly scraped token —
+     * the alternative is losing this lookup, or being locked out until the app
+     * restarts.
      */
-    private fun get(url: String, bearer: String): String? {
+    private fun get(url: String, bearer: String, allowTokenRetry: Boolean = true): String? {
         val request = Request.Builder().url(url).apply {
             authHeaders(bearer).forEach { (name, value) -> header(name, value) }
         }.build()
-        return runCatching {
+        var unauthorized = false
+        val body = runCatching {
             Http.client.newCall(request).execute().use { response ->
                 when {
                     response.isSuccessful -> response.body?.string()
                     response.code == 401 -> {
-                        Log.w(TAG, "token rejected by the catalog API; will re-scrape")
-                        synchronized(this) {
-                            rejected += bearer
-                            if (cachedToken == bearer) {
-                                cachedToken = null
-                                tokenExpiresAtMs = 0L
-                            }
-                        }
+                        unauthorized = true
                         null
                     }
                     else -> null
                 }
             }
         }.getOrNull()
+        if (!unauthorized) return body
+
+        Log.w(TAG, "token rejected by the catalog API; re-scraping")
+        synchronized(this) {
+            rejected += bearer
+            retryTokenAfterMs = 0L
+            if (cachedToken == bearer) {
+                cachedToken = null
+                tokenExpiresAtMs = 0L
+            }
+        }
+        // One immediate retry on a fresh token, so this lookup isn't lost too.
+        if (!allowTokenRetry) return null
+        val fresh = token() ?: return null
+        return get(url, fresh, allowTokenRetry = false)
     }
 
     /** The web player's token names itself in the header `kid` and payload `iss`. */

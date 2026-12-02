@@ -5,6 +5,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.durationMillis
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -95,7 +96,8 @@ object CanvasRepository {
         // late arrival look like a different question and run the whole chain
         // a second time. [reusable] decides when the earlier answer still
         // stands instead.
-        val album = song.albumName
+        val album = albumForLookup(song.albumName)
+        val durationMs = song.durationMillis().takeIf { it > 0L }
         val spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value
         val spotifyDisabled = AppSettings.disableSpotifyCanvas.value
         val key = cacheKey("song|${song.videoId}", spotifyFirst, spotifyDisabled)
@@ -104,13 +106,13 @@ object CanvasRepository {
             if (spotifyFirst) {
                 firstHit(
                     { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, album) },
-                    { AppleMusicCanvas.search(title, artist, album) },
+                    { AppleMusicCanvas.search(title, artist, album, durationMs) },
                     { TidalCanvas.search(title, artist, album) },
                     { CommunityCanvas.search(title, artist, album) },
                 ) { it.matches(title, artist, album) }
             } else {
                 firstHit(
-                    { AppleMusicCanvas.search(title, artist, album) },
+                    { AppleMusicCanvas.search(title, artist, album, durationMs) },
                     { TidalCanvas.search(title, artist, album) },
                     { CommunityCanvas.search(title, artist, album) },
                     { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, album) },
@@ -138,11 +140,12 @@ object CanvasRepository {
         if (title.isBlank() || artist.isBlank()) {
             return@coroutineScope playing?.let { mapOf(it.source to it) }.orEmpty()
         }
-        val album = song.albumName ?: playing?.album
+        val album = albumForLookup(song.albumName) ?: albumForLookup(playing?.album)
+        val durationMs = song.durationMillis().takeIf { it > 0L }
         fun CanvasArtwork?.ok() = this?.takeIf { it.matches(title, artist, album) }
         val apple = async(Dispatchers.IO) {
             if (playing?.source == CanvasSource.APPLE) playing
-            else runCatching { AppleMusicCanvas.search(title, artist, album) }.getOrNull().ok()
+            else runCatching { AppleMusicCanvas.search(title, artist, album, durationMs) }.getOrNull().ok()
         }
         val spotify = async(Dispatchers.IO) {
             when {
@@ -273,6 +276,16 @@ object CanvasRepository {
         }
         return null
     }
+
+    /**
+     * YouTube song rows have handed over the whole "artist • album • 3:25" line
+     * as the album. No catalogue agrees with that, so it would fail every album
+     * check; anything ending in a duration is treated as no album at all.
+     */
+    internal fun albumForLookup(album: String?): String? =
+        album?.takeUnless { DIRTY_ALBUM.containsMatchIn(it) }
+
+    private val DIRTY_ALBUM = Regex("""\s•\s\d{1,2}:\d{2}$""")
 
     /**
      * YouTube Music titles carry packaging the catalogue services never see —
