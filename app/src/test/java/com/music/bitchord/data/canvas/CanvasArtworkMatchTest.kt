@@ -1,5 +1,6 @@
 package com.music.bitchord.data.canvas
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,5 +51,47 @@ class CanvasArtworkMatchTest {
     @Test
     fun `a different album is still refused with the suffix rule`() {
         assertFalse(clip(album = "IVE SECRET - EP").matches("Song", "Artist", "TUNNEL VISION"))
+    }
+
+    @Test
+    fun `ligatures fold so nævis reads as naevis`() {
+        assertEquals("naevis", "nævis".normalizeForMatch())
+        assertEquals("oeuvre", "Œuvre".normalizeForMatch())
+        assertEquals("strasse", "Straße".normalizeForMatch())
+        assertEquals("bjork o", "Björk Ø".normalizeForMatch())
+        assertEquals("lodz", "Łódź".normalizeForMatch())
+        assertEquals("dorde", "Đorđe".normalizeForMatch())
+    }
+
+    @Test
+    fun `aespa feat nævis matches the ascii title and the bare title`() {
+        val apple = clip(
+            title = "Welcome To MY World (feat. nævis)",
+            artist = "aespa",
+            album = "MY WORLD - The 3rd Mini Album - EP",
+        )
+        assertTrue(apple.matches("Welcome To MY World (feat. naevis)", "aespa", "MY WORLD"))
+        assertTrue(apple.matches("Welcome To MY World", "aespa", "MY WORLD"))
+    }
+
+    @Test
+    fun `album containment either way is accepted`() {
+        assertTrue(clip(album = "MY WORLD - The 3rd Mini Album - EP").matches("Song", "Artist", "MY WORLD"))
+        assertTrue(clip(album = "MY WORLD").matches("Song", "Artist", "MY WORLD - The 3rd Mini Album - EP"))
+    }
+
+    @Test
+    fun `a different title is still refused`() {
+        assertFalse(clip(title = "Another Song", artist = "Artist").matches("Song Title", "Artist", null))
+    }
+
+    @Test
+    fun `a title that normalises to nothing is not a free pass`() {
+        assertFalse(clip(title = "안녕", artist = "Artist").matches("Song", "Artist", null))
+    }
+
+    @Test
+    fun `artist stays strict`() {
+        assertFalse(clip(artist = "aespa").matches("Song", "aespa, Other", null))
     }
 }
