@@ -39,8 +39,18 @@ object AppUpdateChecker {
         val version: String,
         val releaseUrl: String,
         val apkUrl: String?,
+        /** SHA-256 GitHub published for the asset, without the `sha256:` prefix. */
+        val apkSha256: String? = null,
+        val apkSize: Long? = null,
         /** The release's own Markdown body, shown as this update's "what's new". */
         val notes: String?,
+    )
+
+    internal data class UpdateAsset(
+        val name: String,
+        val url: String,
+        val sha256: String?,
+        val size: Long?,
     )
 
     private const val CACHE_SUBDIR = "updates"
@@ -77,11 +87,18 @@ object AppUpdateChecker {
             val release = json.parseToJsonElement(body) as? JsonObject ?: return@runCatching
             val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
             val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
-            val apkUrl = apkAssetUrl(release)
+            val asset = selectUpdateApk(release, Build.SUPPORTED_ABIS.toList(), BuildConfig.UPDATE_APK_PREFIX)
             val notes = release["body"]?.jsonPrimitive?.contentOrNull
             val latest = tag.removePrefix("v")
             if (isNewer(latest, BuildConfig.VERSION_NAME)) {
-                _available.value = UpdateInfo(latest, url, apkUrl, notes)
+                _available.value = UpdateInfo(
+                    version = latest,
+                    releaseUrl = url,
+                    apkUrl = asset?.url,
+                    apkSha256 = asset?.sha256,
+                    apkSize = asset?.size,
+                    notes = notes,
+                )
             }
         }
     }
@@ -111,23 +128,41 @@ object AppUpdateChecker {
      * [UpdateInfo.apkUrl] null and the UI falls back to opening the releases
      * page.
      */
-    private fun apkAssetUrl(release: JsonObject): String? = runCatching {
+    /**
+     * Pick this device's APK: its own ABI split first, then the universal file.
+     * Every asset's published digest and size travel with it so the download
+     * can be verified before the installer sees it.
+     */
+    internal fun selectUpdateApk(
+        release: JsonObject,
+        supportedAbis: List<String>,
+        prefix: String,
+    ): UpdateAsset? {
         val apks = release["assets"]?.jsonArray
             ?.mapNotNull { it as? JsonObject }
             ?.mapNotNull { asset ->
                 val name = asset["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val url = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val ours = name.startsWith(BuildConfig.UPDATE_APK_PREFIX, ignoreCase = true) &&
+                val ours = name.startsWith(prefix, ignoreCase = true) &&
                     name.endsWith(".apk", ignoreCase = true) &&
                     asset["state"]?.jsonPrimitive?.contentOrNull == "uploaded"
-                if (ours) name.removeSuffix(".apk").removeSuffix(".APK") to url else null
+                if (!ours) return@mapNotNull null
+                val digest = asset["digest"]?.jsonPrimitive?.contentOrNull
+                    ?.removePrefix("sha256:")
+                    ?.takeIf { it.length == 64 }
+                val size = asset["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                UpdateAsset(name, url, digest, size)
             }
             .orEmpty()
-        apks.firstOrNull { (name, _) -> '_' !in name }?.second
-            ?: Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
-                apks.firstOrNull { (name, _) -> name.endsWith("_$abi") }?.second
-            }
-    }.getOrNull()
+
+        supportedAbis.forEach { abi ->
+            apks.firstOrNull { it.name.substringBeforeLast('.').endsWith("_$abi", ignoreCase = true) }
+                ?.let { return it }
+        }
+        return apks.firstOrNull { asset ->
+            asset.name.substringBeforeLast('.').substringAfter(prefix).none { it == '_' }
+        }
+    }
 
     /**
      * Streams the current update's APK into the app cache, reporting progress
@@ -148,6 +183,8 @@ object AppUpdateChecker {
             val target = File(dir, "bitchord-${info.version}.apk")
 
             val request = Request.Builder().url(url).build()
+            val digest = MessageDigest.getInstance("SHA-256")
+            var readTotal = 0L
             Http.client.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Download failed: HTTP ${response.code}" }
                 val body = response.body ?: error("Empty download body")
@@ -156,15 +193,16 @@ object AppUpdateChecker {
                 body.byteStream().use { input ->
                     target.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
-                        var readTotal = 0L
                         while (true) {
                             if (downloadCancelled) {
+                                target.delete()
                                 _download.value = DownloadState.Idle
                                 return@withContext
                             }
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             readTotal += read
                             total?.let {
                                 _download.value =
@@ -176,6 +214,20 @@ object AppUpdateChecker {
                         }
                     }
                 }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+            val expectedSize = info.apkSize
+            val failure = when {
+                expectedSize != null && readTotal != expectedSize -> "Downloaded APK size does not match the release"
+                info.apkSha256 != null && !info.apkSha256.equals(actual, ignoreCase = true) ->
+                    "Downloaded APK failed its SHA-256 check"
+                else -> null
+            }
+            if (failure != null) {
+                // Never leave a file that failed verification where a later
+                // install could pick it up.
+                target.delete()
+                error(failure)
             }
             _download.value = DownloadState.Ready(target)
         }.onFailure { error ->
@@ -251,22 +303,27 @@ object AppUpdateChecker {
         val manager = context.packageManager
         val flags = signingFlags()
         val archive = runCatching { manager.getPackageArchiveInfo(file.absolutePath, flags) }
-            .getOrNull() ?: return refuse("The downloaded update could not be read as an APK")
-        if (archive.packageName != context.packageName) {
-            return refuse("The downloaded update is for ${archive.packageName}, not ${context.packageName}")
+            .getOrNull() ?: return refuse(file, "The downloaded update could not be read as an APK")
+        if (!isExpectedPackage(archive.packageName, context.packageName)) {
+            return refuse(file, "The downloaded update is for ${archive.packageName}, not ${context.packageName}")
         }
         val installed = runCatching {
             certDigests(signaturesOf(manager.getPackageInfo(context.packageName, flags)))
         }.getOrDefault(emptySet())
         val candidate = runCatching { certDigests(signaturesOf(archive)) }.getOrDefault(emptySet())
         if (!signedByTrustedKey(installed, candidate)) {
-            return refuse("The downloaded update is not signed by this app's key, so it was not installed")
+            return refuse(file, "The downloaded update is not signed by this app's key, so it was not installed")
         }
         return true
     }
 
+    /** Whether a downloaded APK's package is the one installed; an unreadable archive is not. */
+    internal fun isExpectedPackage(archivePackage: String?, ownPackage: String): Boolean =
+        archivePackage != null && archivePackage == ownPackage
+
     /** The dialog draws a [DownloadState.Failed] message, so a refusal is visible rather than a silent skip. */
-    private fun refuse(message: String): Boolean {
+    private fun refuse(file: File, message: String): Boolean {
+        file.delete()
         _download.value = DownloadState.Failed(message)
         return false
     }

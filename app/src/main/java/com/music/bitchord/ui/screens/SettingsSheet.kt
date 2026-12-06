@@ -1447,7 +1447,7 @@ fun SettingsScreen(
                 if (!hide && !syncedLyrics) AppSettings.setSyncedLyrics(true)
             }
             val hideLyricsTitle = stringResource(R.string.hide_lyrics_preview)
-            row(hideLyricsTitle, "lyrics", "hide", "synced", "translation", "lrclib", "musixmatch") {
+            row(hideLyricsTitle, "lyrics", "hide", "preview", "synced", "translation", "lrclib") {
                 SettingsRow(
                     icon = SfIcons.VisibilityOff,
                     title = hideLyricsTitle,
@@ -1481,7 +1481,7 @@ fun SettingsScreen(
                     )
                 }
                 val lyricsSourcesTitle = stringResource(R.string.lyrics_sources)
-                row(lyricsSourcesTitle, "lyrics", "lrclib", "musixmatch") {
+                row(lyricsSourcesTitle, "lyrics", "lrclib") {
                     SettingsRow(
                         icon = SfIcons.Language,
                         title = lyricsSourcesTitle,

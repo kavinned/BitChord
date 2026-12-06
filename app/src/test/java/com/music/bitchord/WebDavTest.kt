@@ -40,12 +40,13 @@ class WebDavTest {
     }
 
     @Test
-    fun rejectsCleartextUrls() {
-        // Cleartext is off app-wide, so accepting an http:// address only
-        // defers the failure to a platform block that blames the server.
-        assertFalse(WebDavConfig.isConfigured("http://192.168.1.10:8080/music"))
-        assertFalse(WebDavConfig.isConfigured("HTTP://cloud.example.com/music"))
+    fun rejectsCleartextWhenPolicyDisallowsIt() {
+        assertTrue(WebDavConfig.isConfigured("http://192.168.1.10:8080/music"))
         assertTrue(WebDavConfig.isConfigured("https://cloud.example.com/music"))
+        assertNotNull(WebDavConfig.cleartextRefusal("http://192.168.1.10:8080/music", cleartextAllowed = false))
+        assertNotNull(WebDavConfig.cleartextRefusal("HTTP://cloud.example.com/music", cleartextAllowed = false))
+        assertNull(WebDavConfig.cleartextRefusal("http://192.168.1.10:8080/music", cleartextAllowed = true))
+        assertNull(WebDavConfig.cleartextRefusal("https://cloud.example.com/music", cleartextAllowed = false))
     }
 
     @Test
@@ -333,14 +334,17 @@ class WebDavTest {
     }
 
     @Test
-    fun `listLibrary refuses a cleartext base URL`() = runBlocking {
+    fun `listLibrary allows cleartext when build policy permits it`() = runBlocking {
         MockWebServer().use { server ->
             server.start()
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(207)
+                    .setBody("""<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"></d:multistatus>"""),
+            )
             val result = WebDavClient.listLibrary(server.url("/Music").toString(), "", "")
-            // Refused at validation, before the platform's cleartext block —
-            // and without paying for a request that was always going to fail.
-            assertTrue(result.isFailure)
-            assertEquals(0, server.requestCount)
+            assertTrue(result.isSuccess)
+            assertEquals(1, server.requestCount)
         }
     }
 

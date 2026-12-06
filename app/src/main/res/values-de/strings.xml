@@ -1278,12 +1278,6 @@
     </plurals>
     <string name="party_queue_full">Warteschlange ist voll (maximal %d Songs in der Party)</string>
 
-    <string name="paxsenix_api_key">PaxSenix API key</string>
-
-    <string name="paxsenix_api_key_configured">PaxSenix API key — configured</string>
-
-    <string name="paxsenix_api_key_missing">PaxSenix API key — optional, not configured</string>
-
 
 
 
@@ -1562,17 +1556,17 @@
     <string name="drive_over_cellular">Über mobile Daten synchronisieren</string>
     <string name="drive_over_cellular_subtitle">Wenn aus, warten automatische Synchronisierungen auf WLAN</string>
     <string name="automix_art_transition">Cover-Übergang</string>
-    <string name="automix_art_transition_subtitle">Blendet Albumcover bei AutoMix sanft zwischen Titeln über.</string>
-    <string name="automix_mini_art_transition">Mini-Player-Cover-Übergang</string>
-    <string name="automix_mini_art_transition_subtitle">Zeigt Cover-Übergänge bei AutoMix im Mini-Player.</string>
-    <string name="show_best_part">„Bester Teil“-Taste</string>
-    <string name="show_best_part_subtitle">Eine Taste auf dem Cover, die zur meistgehörten Stelle des Songs springt</string>
+    <string name="automix_art_transition_subtitle">Blendet Cover während AutoMix sanft zwischen Titeln über.</string>
+    <string name="automix_mini_art_transition">Cover-Übergang im Mini-Player</string>
+    <string name="automix_mini_art_transition_subtitle">Zeigt Cover-Übergänge im Mini-Player während AutoMix.</string>
+    <string name="show_best_part">Schaltfläche „Bester Teil“</string>
+    <string name="show_best_part_subtitle">Eine Schaltfläche auf dem Cover, die zur meistwiederholten Stelle des Songs springt</string>
     <string name="replay_year_open">Dein Replay %1$s öffnen</string>
-    <string name="replay_year_building">Dein Jahr wird zusammengestellt…</string>
+    <string name="replay_year_building">Dein Jahr wird erstellt…</string>
     <string name="replay_year_opener_start">Dein</string>
     <string name="replay_year_opener_end">in BitChord</string>
     <string name="replay_year_opener_detail">Schauen wir zurück auf das, was du gehört hast.</string>
-    <string name="replay_year_minutes_start">Dieses Jahr hast du</string>
+    <string name="replay_year_minutes_start">Dieses Jahr hast du Musik gehört für</string>
     <plurals name="replay_year_minutes_word">
         <item quantity="one">Minute</item>
         <item quantity="other">Minuten</item>
@@ -1581,22 +1575,22 @@
     <string name="replay_year_minutes_days_value">%1$s Tage</string>
     <string name="replay_year_minutes_hours_value">%1$s Stunden</string>
     <string name="replay_year_minutes_days_end">Musik.</string>
-    <string name="replay_year_busiest_start">Dein stärkster Tag war</string>
+    <string name="replay_year_busiest_start">Dein größter Tag war</string>
     <string name="replay_year_busiest_minutes">%1$s Minuten Musik an einem Tag</string>
-    <string name="replay_year_busiest_song">Meistens %1$s</string>
-    <string name="replay_year_clock_start">Aktiv wurdest du gegen</string>
+    <string name="replay_year_busiest_song">Vor allem %1$s</string>
+    <string name="replay_year_clock_start">Am aktivsten warst du gegen</string>
     <string name="replay_year_night_owl">Nachteule</string>
-    <string name="replay_year_night_owl_detail">Ein Großteil deiner Hörzeit lag nach 22 Uhr.</string>
+    <string name="replay_year_night_owl_detail">Ein Großteil deines Hörens fand nach 22 Uhr statt.</string>
     <string name="replay_year_early_bird">Frühaufsteher</string>
-    <string name="replay_year_early_bird_detail">Deine Tage begannen schon vor 10 Uhr mit Musik.</string>
+    <string name="replay_year_early_bird_detail">Deine Tage begannen vor 10 Uhr mit Musik.</string>
     <string name="replay_year_golden_hour">Goldene Stunde</string>
-    <string name="replay_year_golden_hour_detail">Abends kam bei dir die Musik auf.</string>
+    <string name="replay_year_golden_hour_detail">Abends kam die Musik zum Vorschein.</string>
     <string name="replay_year_daytime">Tagträumer</string>
     <string name="replay_year_daytime_detail">Du hast die Musik den ganzen Tag laufen lassen.</string>
     <string name="replay_year_all_day">Rund um die Uhr</string>
-    <string name="replay_year_all_day_detail">Morgens, mittags oder abends lief immer etwas.</string>
-    <string name="replay_year_genres_start">Dein Sound dieses Jahr</string>
-    <string name="replay_year_artist_start">Dein Top-Künstler dieses Jahr war…</string>
+    <string name="replay_year_all_day_detail">Morgens, mittags oder nachts – irgendetwas lief immer.</string>
+    <string name="replay_year_genres_start">Dein Sound in diesem Jahr</string>
+    <string name="replay_year_artist_start">Dein Top-Künstler in diesem Jahr war…</string>
     <string name="replay_year_minutes_together">%1$s Minuten zusammen</string>
     <string name="replay_year_top_artists">Deine Top-Künstler</string>
     <string name="replay_year_song_start">Und dein Song des Jahres…</string>
@@ -1625,7 +1619,7 @@
     <string name="replay_year_summary_songs">Top-Songs</string>
     <string name="replay_year_summary_minutes">Gehörte Minuten</string>
     <string name="replay_year_mute">Story stummschalten</string>
-    <string name="replay_year_unmute">Ton der Story einschalten</string>
+    <string name="replay_year_unmute">Story-Ton einschalten</string>
     <string name="removed_from_playlist">Removed from playlist</string>
     <string name="remove_from_playlist_failed">Could not remove from playlist</string>
     <string name="locate_current_track">Locate playing track</string>
