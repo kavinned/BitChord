@@ -77,15 +77,18 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
     override val settings: PlayerSettingsSource = object : PlayerSettingsSource {
         override val animatedCanvas get() = AppSettings.animatedCanvas
+        override val disableArtistVideo get() = AppSettings.disableArtistVideo
         override val audioQualityCellular get() = AppSettings.audioQualityCellular
         override val audioQualityWifi get() = AppSettings.audioQualityWifi
         override val canvasOverCellular get() = AppSettings.canvasOverCellular
         override val fullBleedArtwork get() = AppSettings.fullBleedArtwork
+        override val portraitCoverArt get() = AppSettings.portraitCoverArt
         override val showTotalDuration get() = AppSettings.showTotalDuration
         override val hideSongStatus get() = AppSettings.hideSongStatus
         override val hideLyricsPreview get() = AppSettings.hideLyricsPreview
         override val showQueueHistory get() = AppSettings.showQueueHistory
         override val hideVolumeBar get() = AppSettings.hideVolumeBar
+        override val hidePlayerHandle get() = AppSettings.hidePlayerHandle
         override val hideStatusBar get() = AppSettings.hideStatusBarInPlayer
         override val lastPlayerScreen get() = AppSettings.lastPlayerScreen
         override val lyricsDisplayMode get() = AppSettings.lyricsDisplayMode
@@ -106,6 +109,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val showListenTogetherButton get() = AppSettings.showListenTogetherButton
         override val smartAnalysis get() = AppSettings.smartAnalysis
         override val automixDetail get() = AppSettings.automixDetail
+        override val automixCooling get() = AppSettings.automixCooling
         override val smartFadeEnabled get() = AppSettings.smartFadeEnabled
         override val autoMixArtwork get() = AppSettings.autoMixArtwork
         override val smartMixInProgress get() = AppSettings.smartMixInProgress
@@ -168,8 +172,6 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         val outputs = rememberAndroidAudioOutputs()
         val cast by CastController.state.collectAsStateWithLifecycle()
         val watch by WearBridge.watchOutput.collectAsStateWithLifecycle()
-        // While a receiver is the speaker no output of this phone is the one
-        // playing, so none of them is lit; the Cast or watch row is.
         return if (cast.casting || watch.active) outputs.map { it.copy(isActive = false) } else outputs
     }
 
@@ -183,6 +185,10 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         AudioRouting.select(id)
         WearBridge.leaveWatchOutput()
     }
+
+    override val connectOutputs: StateFlow<List<ConnectOutputUi>> = MutableStateFlow(emptyList())
+
+    override fun selectConnectOutput(id: String) = Unit
 
     override val watchOutput: StateFlow<WatchOutputUi> by lazy {
         WearBridge.watchOutput
@@ -327,7 +333,12 @@ private class CastAwareVolume(
         CastController.state.map { it.casting },
         WearBridge.watchOutput,
         DacVolume.level,
-    ) { phone, receiver, casting, watch, dac ->
+    ) { values ->
+        val phone = values[0] as Float
+        val receiver = values[1] as Float
+        val casting = values[2] as Boolean
+        val watch = values[3] as com.music.bitchord.wear.WatchOutputState
+        val dac = values[4] as Float?
         when {
             casting -> receiver
             watch.active -> watch.volume

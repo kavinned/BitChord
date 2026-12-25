@@ -333,6 +333,13 @@ fun AccountAndScrobblingScreen(
                     subtitle = stringResource(R.string.back_in_future_version),
                     enabled = false,
                 )
+                RowDivider()
+                SettingsRow(
+                    icon = SfIcons.Cloud,
+                    title = stringResource(R.string.resonance),
+                    subtitle = stringResource(R.string.back_in_future_version),
+                    enabled = false,
+                )
             }
         }
 

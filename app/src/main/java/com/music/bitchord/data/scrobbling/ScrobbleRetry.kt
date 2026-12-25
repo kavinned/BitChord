@@ -85,6 +85,15 @@ object ScrobbleRetry {
     }
 
     /**
+     * The account a queued Resonance listen belongs to, or "" when unconfigured.
+     *
+     * The server, username and API key all identify the destination: a listen
+     * queued for one server must never be delivered to another, so all three
+     * feed the fingerprint rather than just the key.
+     */
+    fun resonanceAccount(): String = ""
+
+    /**
      * Queues one Last.fm scrobble, then starts delivery.
      *
      * Suspending on the enqueue is deliberate: the listen is on disk before the
@@ -154,6 +163,40 @@ object ScrobbleRetry {
         if (queued) flushAsync() else scheduleRetry()
     }
 
+    /** Queues one finished Resonance listen, then starts delivery. */
+    suspend fun submitResonance(
+        song: Song,
+        startMs: Long,
+        endMs: Long,
+        durationMs: Long?,
+        primaryArtistOnly: Boolean,
+    ) {
+        val account = resonanceAccount()
+        val box = requireOutbox()
+        if (account.isBlank() || box == null) return
+        val artist = if (primaryArtistOnly) song.artist.primaryArtist() else song.artist
+        val durationSeconds = durationMs?.takeIf { it > 0 }?.div(1000)?.toInt()
+        val listenedAt = clampListenedAt(startMs / 1000L)
+        val queued =
+            withContext(Dispatchers.IO) {
+                box.enqueue(
+                    PendingScrobble(
+                        provider = ScrobbleProvider.RESONANCE,
+                        account = account,
+                        artist = artist,
+                        track = song.title,
+                        album = song.albumName,
+                        durationSeconds = durationSeconds,
+                        timestampSeconds = listenedAt,
+                        listenedAtSeconds = listenedAt,
+                        startMs = startMs,
+                        endMs = endMs,
+                    ),
+                )
+            }
+        if (queued) flushAsync() else scheduleRetry()
+    }
+
     /** Starts a delivery pass without blocking the caller. */
     fun flushAsync() {
         scope.launch { flush() }
@@ -173,10 +216,13 @@ object ScrobbleRetry {
             if (scrobblingAvailable && AppSettings.lastfmScrobbleEnabled.value) lastFmAccount() else ""
         val listenBrainz =
             if (scrobblingAvailable && AppSettings.listenBrainzEnabled.value) listenBrainzAccount() else ""
+        val resonance =
+            if (scrobblingAvailable && AppSettings.resonanceEnabled.value) resonanceAccount() else ""
         val accounts =
             buildSet {
                 if (lastFm.isNotBlank()) add(lastFm)
                 if (listenBrainz.isNotBlank()) add(listenBrainz)
+                if (resonance.isNotBlank()) add(resonance)
             }
 
         // Leftovers from a replaced credential or a sign-out that raced the
@@ -206,10 +252,15 @@ object ScrobbleRetry {
         requireOutbox()?.clearProvider(ScrobbleProvider.LISTENBRAINZ)
     }
 
+    fun clearResonance() {
+        requireOutbox()?.clearProvider(ScrobbleProvider.RESONANCE)
+    }
+
     fun clearAll() {
         requireOutbox()?.let {
             it.clearProvider(ScrobbleProvider.LASTFM)
             it.clearProvider(ScrobbleProvider.LISTENBRAINZ)
+            it.clearProvider(ScrobbleProvider.RESONANCE)
         }
     }
 
@@ -248,6 +299,8 @@ object ScrobbleRetry {
                     classifyListenBrainz(code)
                 }
             }
+
+            ScrobbleProvider.RESONANCE -> ScrobbleDelivery.Permanent("disabled")
         }
 
     /**
