@@ -238,6 +238,7 @@ internal fun MusicVideoSurface(
 
 private val NoWatch = MutableStateFlow(WatchOutputUi())
 private val NoConnect = MutableStateFlow(emptyList<ConnectOutputUi>())
+private val DefaultKeepScreenOn = MutableStateFlow(false)
 
 /** A PC running BitChord, as the output drawer draws it. */
 data class ConnectOutputUi(
@@ -304,6 +305,8 @@ interface PlayerSettingsSource {
     val hidePlayerHandle: StateFlow<Boolean>
     /** Hide the device status bar while the player is up. Always false where there is none. */
     val hideStatusBar: StateFlow<Boolean>
+    /** Persisted keep-screen-on preference for the player window. */
+    val keepScreenOn: StateFlow<Boolean> get() = DefaultKeepScreenOn
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
     val playerTheme: StateFlow<PlayerTheme>
     val lyricsBlur: StateFlow<Boolean>

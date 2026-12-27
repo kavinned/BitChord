@@ -90,6 +90,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val hideVolumeBar get() = AppSettings.hideVolumeBar
         override val hidePlayerHandle get() = AppSettings.hidePlayerHandle
         override val hideStatusBar get() = AppSettings.hideStatusBarInPlayer
+        override val keepScreenOn get() = AppSettings.keepScreenOn
         override val lastPlayerScreen get() = AppSettings.lastPlayerScreen
         override val lyricsDisplayMode get() = AppSettings.lyricsDisplayMode
         override val playerTheme get() = AppSettings.playerTheme

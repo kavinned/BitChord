@@ -1423,16 +1423,19 @@ fun NowPlayingScreen(
         showRevertCue = false
     }
 
-    // Lyrics are meant to be read continuously, so hold off the device's normal
-    // screen timeout — but only while the panel is actually up. Closing it hands
-    // the screen back, and the system starts its own timeout from that moment
-    // rather than from whenever the panel was opened.
-    //
-    // Keyed to [lyricsOpen] rather than written from a SideEffect on every
-    // recomposition: this is a piece of state on the window, not a per-frame
-    // value, and the panel now outlives a track change (see above), so there is
-    // no longer a whole-player recomposition standing behind it as a backstop.
-    KeepScreenOn(enabled = lyricsOpen)
+    val sessionKeepScreenOn by PlayerKeepScreenOn.sessionEnabled.collectAsStateWithLifecycle()
+    val persistedKeepScreenOn by PlayerSettings.keepScreenOn.collectAsStateWithLifecycle()
+
+    // Hold off the device's normal screen timeout while lyrics are open, the
+    // session toggle is on, or the persisted setting is enabled. All three go
+    // through one call so closing lyrics never clears the other two.
+    KeepScreenOn(
+        enabled = PlayerKeepScreenOn.effective(
+            lyricsOpen = lyricsOpen,
+            sessionEnabled = sessionKeepScreenOn,
+            persistedEnabled = persistedKeepScreenOn,
+        ),
+    )
 
     // Back out of full screen to the player, as its corner button does, rather
     // than past it to the mini player: with the phone lying flat no sensor
