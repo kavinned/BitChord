@@ -5,6 +5,11 @@ import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.keep_screen_on_disable
@@ -52,9 +57,11 @@ internal fun KeepScreenOnGlyph(
             if (enabled) Res.string.keep_screen_on_disable else Res.string.keep_screen_on_enable,
         ),
         onClick = onToggle,
-        active = enabled,
         haptic = if (enabled) Haptic.ToggleOff else Haptic.ToggleOn,
-        modifier = modifier,
+        modifier = modifier.semantics {
+            role = Role.Switch
+            toggleableState = if (enabled) ToggleableState.On else ToggleableState.Off
+        },
         showDisc = false,
         iconSize = iconSize,
     )
