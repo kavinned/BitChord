@@ -337,4 +337,6 @@
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
     </plurals>
+    <string name="keep_screen_on_enable">Keep screen on for this session</string>
+    <string name="keep_screen_on_disable">Allow screen to turn off</string>
 </resources>

@@ -2829,6 +2829,8 @@ fun NowPlayingScreen(
                                     signedIn = signedIn,
                                     likeStatus = likeStatus,
                                     showRevertCue = showRevertCue,
+                                    keepScreenOn = sessionKeepScreenOn,
+                                    onToggleKeepScreenOn = PlayerKeepScreenOn::toggle,
                                     onToggleLike = onToggleLike,
                                     onOpenMenu = onOpenMenu,
                                     onOpenAlbum = onOpenAlbum,
@@ -4561,6 +4563,12 @@ fun NowPlayingScreen(
                             // song using the device's Liked playlist, which needs no
                             // account. YouTube downloads keep their account identity.
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                KeepScreenOnGlyph(
+                                    enabled = sessionKeepScreenOn,
+                                    onToggle = PlayerKeepScreenOn::toggle,
+                                    iconSize = 25.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 if (signedIn || song.usesDeviceLikes(signedIn)) {
                                     val liked = likeStatus == LikeStatus.LIKE
                                     CircleGlyph(

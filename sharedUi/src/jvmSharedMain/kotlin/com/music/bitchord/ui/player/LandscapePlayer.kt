@@ -562,6 +562,8 @@ internal fun LandscapeCredits(
     likeStatus: LikeStatus,
     /** The menu glyph is briefly the undo arrow after a quality upgrade. */
     showRevertCue: Boolean,
+    keepScreenOn: Boolean,
+    onToggleKeepScreenOn: () -> Unit,
     onToggleLike: () -> Unit,
     onOpenMenu: () -> Unit,
     onOpenAlbum: (String) -> Unit,
@@ -613,6 +615,12 @@ internal fun LandscapeCredits(
         // guest — but a device file is liked on the device, which needs none.
         // An in-app YouTube download keeps its account identity.
         Row(verticalAlignment = Alignment.CenterVertically) {
+            KeepScreenOnGlyph(
+                enabled = keepScreenOn,
+                onToggle = onToggleKeepScreenOn,
+                iconSize = iconSize,
+            )
+            Spacer(Modifier.width(8.dp))
             if (signedIn || song.usesDeviceLikes(signedIn)) {
                 val liked = likeStatus == LikeStatus.LIKE
                 CircleGlyph(
