@@ -1096,6 +1096,21 @@ object Innertube {
     }
 
     /**
+     * YouTube Music's "Save to playlist" menu: lists only playlists this
+     * account can add tracks to (owned and collaborative), excluding saved
+     * third-party playlists.
+     */
+    suspend fun getAddToPlaylist(videoId: String? = null): JsonObject {
+        requireSession()
+        return postMusic("playlist/get_add_to_playlist") {
+            put("excludeWatchLater", true)
+            videoId?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
+                putJsonArray("videoIds") { add(id) }
+            }
+        }
+    }
+
+    /**
      * One or more edits to a playlist, applied together.
      *
      * The endpoint answers `STATUS_SUCCEEDED` rather than an HTTP error when

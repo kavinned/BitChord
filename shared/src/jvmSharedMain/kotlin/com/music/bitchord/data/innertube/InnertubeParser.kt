@@ -1783,6 +1783,46 @@ object InnertubeParser {
             )
         }
 
+    /**
+     * Parses `playlist/get_add_to_playlist` into editable destination
+     * playlists. Returns `null` when the response carries no
+     * `addToPlaylistRenderer` (signalling the caller to fall back), and a
+     * non-null (possibly empty) list when YouTube answered with the menu.
+     */
+    fun parseAddToPlaylistTargets(root: JsonElement): List<UserPlaylist>? {
+        val menus = collectRenderers(root, "addToPlaylistRenderer")
+        if (menus.isEmpty()) return null
+        val out = LinkedHashMap<String, UserPlaylist>()
+        for (menu in menus) {
+            for (option in collectRenderers(menu, "playlistAddToOptionRenderer")) {
+                if ((option["isEditable"] as? JsonPrimitive)?.booleanOrNull == false) continue
+                if ((option["canEdit"] as? JsonPrimitive)?.booleanOrNull == false) continue
+                val rawId = option.s("playlistId")
+                    ?: option.o("serviceEndpoint").o("playlistEditEndpoint").s("playlistId")
+                    ?: option.o("addToPlaylistServiceEndpoint").s("playlistId")
+                    ?: continue
+                val playlistId = rawId.trim().removePrefix("VL")
+                if (playlistId.isEmpty()) continue
+                if (playlistId == "WL" || NOT_EDITABLE.any { playlistId.startsWith(it) }) continue
+                if (playlistId in out) continue
+                val title = option.o("title").textOrRuns().trim()
+                if (title.isEmpty()) continue
+                val subtitle = option.o("shortBylineText").textOrRuns().trim()
+                    .ifEmpty { option.o("subtitle").textOrRuns().trim() }
+                val thumbnailUrl = option.o("thumbnailRenderer")
+                    .o("musicThumbnailRenderer").o("thumbnail").a("thumbnails").best()
+                    ?: option.o("thumbnail").a("thumbnails").best()
+                out[playlistId] = UserPlaylist(
+                    playlistId = playlistId,
+                    title = title,
+                    subtitle = subtitle,
+                    thumbnailUrl = thumbnailUrl,
+                )
+            }
+        }
+        return out.values.toList()
+    }
+
     private fun parseTwoRowItem(renderer: JsonObject?): ShelfItem? {
         if (renderer == null) return null
         val title = renderer.o("title").runs()
@@ -1997,6 +2037,9 @@ private fun JsonObject.isPrivateUpload(): Boolean =
 
 private fun JsonElement?.runs(): String =
     this.a("runs")?.joinToString("") { it.s("text").orEmpty() }.orEmpty()
+
+private fun JsonElement?.textOrRuns(): String =
+    this.s("simpleText") ?: this.runs()
 
 /** The first run's text alone — for a field that is a count or a label, never a sentence. */
 private fun JsonElement?.firstRunText(): String? =

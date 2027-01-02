@@ -1079,6 +1079,18 @@ object YtMusicRepository {
     }
 
     /**
+     * Playlists this account can actually edit/add tracks to, straight from
+     * YouTube Music's `playlist/get_add_to_playlist` menu (excludes saved
+     * third-party playlists and system auto-playlists). Fails when the
+     * response carries no `addToPlaylistRenderer` so callers can fall back.
+     */
+    suspend fun addToPlaylistTargets(videoId: String? = null): Result<List<UserPlaylist>> =
+        call("playlists:targets") {
+            InnertubeParser.parseAddToPlaylistTargets(Innertube.getAddToPlaylist(videoId))
+                ?: error("add-to-playlist menu missing addToPlaylistRenderer")
+        }
+
+    /**
      * All playlists in user library (including Liked Music and saved playlists).
      */
     suspend fun libraryPlaylists(): Result<List<ShelfItem>> = call("libraryPlaylists") {
