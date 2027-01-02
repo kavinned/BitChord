@@ -43,6 +43,8 @@ import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.navigation.AppNavigator
 import com.music.bitchord.data.innertube.Innertube
+import com.music.bitchord.data.innertube.PlaylistAddResult
+import com.music.bitchord.data.innertube.PlaylistDedupeOption
 import com.music.bitchord.data.innertube.PlaybackTracker
 import com.music.bitchord.data.innertube.StreamResolver
 import com.music.bitchord.auth.CapturedSession
@@ -111,6 +113,7 @@ import com.music.bitchord.playback.BoundedContextRequests
 import com.music.bitchord.playback.DirectSourceGate
 import com.music.bitchord.playback.contextEntryKey
 import com.music.bitchord.playback.StreamChoice
+import com.music.bitchord.playback.youtubeSeedFor
 import com.music.bitchord.ui.screens.CACHE_FOLDER_BROWSE_ID
 import com.music.bitchord.data.LocalGroup
 import com.music.bitchord.data.LocalGroups
@@ -1106,14 +1109,14 @@ class MainViewModel(
      * out not to have taken is worse than one that shows it a moment late. The
      * playlist's own page is the exception — see [addOne].
      *
-     * YouTube itself has no objection to a duplicate row, so whether the track
-     * is already there is checked here, against the playlist's open page or a
-     * fresh fetch of it, and a real duplicate is never sent.
+     * Duplicate checking is left to YouTube Music's own `DEDUPE_OPTION_CHECK`
+     * (with an instant zero-network shortcut when the playlist is already open
+     * and holding the track), avoiding an expensive multi-page pre-fetch and
+     * handling playlists larger than 10 pages, partial open pages, and
+     * counterpart video ids accurately.
      *
-     * One at a time rather than all at once: each check reads the playlist it
-     * is about, and a burst of parallel edits is exactly what YouTube answers
-     * with a rate limit. The duplicate check is per playlist, so a track
-     * already in one of them is skipped there and still added to the rest.
+     * One at a time rather than all at once: a burst of parallel edits is what
+     * YouTube answers with a rate limit.
      */
     fun addToPlaylists(
         playlists: List<UserPlaylist>,
@@ -1127,7 +1130,13 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            val outcomes = playlists.map { addOne(it, song) }
+            val targetVideoId = youtubeSeedFor(song)
+            if (targetVideoId == null) {
+                onResult(0, 0, playlists.size)
+                return@launch
+            }
+            val resolvedSong = if (targetVideoId == song.videoId) song else song.copy(videoId = targetVideoId)
+            val outcomes = playlists.map { addOne(it, resolvedSong) }
             onResult(
                 outcomes.count { it == AddOutcome.ADDED },
                 outcomes.count { it == AddOutcome.ALREADY_THERE },
@@ -1149,21 +1158,40 @@ class MainViewModel(
             var addedCount = 0
             var alreadyThereCount = 0
             var failedCount = 0
-            val uniqueSongs = songs.distinctBy { it.videoId }
+            val resolved = songs.map { song ->
+                val videoId = youtubeSeedFor(song)
+                song to videoId
+            }
+            val unresolvedCount = resolved.count { it.second == null }
+            val uniqueSongs = resolved
+                .mapNotNull { (song, videoId) -> videoId?.let { if (it == song.videoId) song else song.copy(videoId = it) } }
+                .distinctBy { it.videoId }
             playlists.forEach { playlist ->
-                val openSongs = (_detailStack.value.firstOrNull { it.browseId == playlist.browseId }
-                    ?.songs as? UiState.Success)?.data
-                val known = openSongs ?: YtMusicRepository.allSongs(playlist.browseId).getOrNull()
-                val knownIds = known?.mapTo(HashSet()) { it.videoId }
-                val missing = uniqueSongs.filterNot { it.videoId in knownIds.orEmpty() }
+                failedCount += unresolvedCount
+                val known = completeOpenPlaylistSongs(_detailStack.value, playlist.browseId)
+                    ?: YtMusicRepository.allSongs(playlist.browseId).getOrNull()
+                    ?: (_detailStack.value.firstOrNull { it.browseId == playlist.browseId }
+                        ?.songs as? UiState.Success)?.data
+                val knownIds = known?.mapTo(HashSet()) { it.videoId }.orEmpty()
+                val missing = uniqueSongs.filterNot { it.videoId in knownIds }
                 alreadyThereCount += uniqueSongs.size - missing.size
                 missing.chunked(50).forEach { chunk ->
-                    YtMusicRepository.addToPlaylist(playlist.playlistId, chunk.map { it.videoId }).fold(
-                        onSuccess = { returned ->
-                            libraryStale = true
-                            addedCount += chunk.size
+                    val chunkIds = chunk.map { it.videoId }
+                    YtMusicRepository.addToPlaylist(
+                        playlist.playlistId,
+                        chunkIds,
+                        PlaylistDedupeOption.DROP_DUPLICATE,
+                    ).fold(
+                        onSuccess = { result ->
+                            val classified = classifyBatchAddResult(chunkIds, result)
+                            if (classified.addedVideoIds.isNotEmpty()) libraryStale = true
+                            addedCount += classified.addedVideoIds.size
+                            alreadyThereCount += classified.alreadyThereCount
+                            val setVideoIds = (result as? PlaylistAddResult.Added)?.setVideoIds.orEmpty()
                             chunk.forEach { song ->
-                                appendToOpenPlaylist(playlist.browseId, song, returned[song.videoId])
+                                if (song.videoId in classified.addedVideoIds) {
+                                    appendToOpenPlaylist(playlist.browseId, song, setVideoIds[song.videoId])
+                                }
                             }
                         },
                         onFailure = { failedCount += chunk.size },
@@ -1179,17 +1207,24 @@ class MainViewModel(
     private suspend fun addOne(playlist: UserPlaylist, song: Song): AddOutcome {
         val openSongs = (_detailStack.value.firstOrNull { it.browseId == playlist.browseId }
             ?.songs as? UiState.Success)?.data
-        val known = openSongs
-            ?: YtMusicRepository.allSongs(playlist.browseId).getOrNull()
-        if (known?.any { it.videoId == song.videoId } == true) return AddOutcome.ALREADY_THERE
-        return YtMusicRepository.addToPlaylist(playlist.playlistId, listOf(song.videoId)).fold(
-            onSuccess = { added ->
-                libraryStale = true
-                // The playlist's page may be open behind the picker — it is
-                // reachable from a row's own menu on it — so the track goes
-                // into it for the same reason [addSuggestedSong] does.
-                appendToOpenPlaylist(playlist.browseId, song, added[song.videoId])
-                AddOutcome.ADDED
+        if (openSongs?.any { it.videoId == song.videoId } == true) return AddOutcome.ALREADY_THERE
+        return YtMusicRepository.addToPlaylist(
+            playlist.playlistId,
+            listOf(song.videoId),
+            PlaylistDedupeOption.CHECK,
+        ).fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    PlaylistAddResult.AlreadyInPlaylist -> AddOutcome.ALREADY_THERE
+                    is PlaylistAddResult.Added -> {
+                        libraryStale = true
+                        // The playlist's page may be open behind the picker — it is
+                        // reachable from a row's own menu on it — so the track goes
+                        // into it for the same reason [addSuggestedSong] does.
+                        appendToOpenPlaylist(playlist.browseId, song, outcome.setVideoIds[song.videoId])
+                        AddOutcome.ADDED
+                    }
+                }
             },
             onFailure = { AddOutcome.FAILED },
         )
@@ -1254,7 +1289,12 @@ class MainViewModel(
             // Each later chunk has its own acknowledgement; a rejected chunk
             // cannot be counted merely because the initial create succeeded.
             uniqueSongs.drop(50).chunked(50).forEach { chunk ->
-                if (YtMusicRepository.addToPlaylist(playlistId, chunk.map { it.videoId }).isSuccess) {
+                if (YtMusicRepository.addToPlaylist(
+                        playlistId,
+                        chunk.map { it.videoId },
+                        PlaylistDedupeOption.DROP_DUPLICATE,
+                    ).isSuccess
+                ) {
                     accepted.addAll(chunk.map { it.videoId })
                 }
             }
@@ -1331,7 +1371,11 @@ class MainViewModel(
                 ).fold(
                     onSuccess = { playlistId ->
                         batches.drop(1).forEach { chunk ->
-                            YtMusicRepository.addToPlaylist(playlistId, chunk)
+                            YtMusicRepository.addToPlaylist(
+                                playlistId,
+                                chunk,
+                                PlaylistDedupeOption.DROP_DUPLICATE,
+                            )
                         }
                         setPlaylistOwned("VL$playlistId", true)
                         libraryStale = true
@@ -1453,7 +1497,7 @@ class MainViewModel(
         val playlistId = browseId.removePrefix("VL")
         viewModelScope.launch {
             YtMusicRepository.addToPlaylist(playlistId, listOf(song.videoId)).fold(
-                onSuccess = { added ->
+                onSuccess = { outcome ->
                     libraryStale = true
                     _detailStack.value = _detailStack.value.map { page ->
                         if (page.browseId != browseId) {
@@ -1465,7 +1509,9 @@ class MainViewModel(
                             )
                         }
                     }
-                    appendToOpenPlaylist(browseId, song, added[song.videoId])
+                    if (outcome is PlaylistAddResult.Added) {
+                        appendToOpenPlaylist(browseId, song, outcome.setVideoIds[song.videoId])
+                    }
                 },
                 onFailure = {},
             )
@@ -4396,3 +4442,49 @@ internal fun applyArtwork(
  */
 internal fun playlistImportBatches(videoIds: List<String>): List<List<String>> =
     videoIds.distinct().chunked(50)
+
+internal data class BatchAddClassification(
+    val addedVideoIds: Set<String>,
+    val alreadyThereCount: Int,
+)
+
+/**
+ * Splits a `DEDUPE_OPTION_DROP_DUPLICATE` batch answer into tracks that were
+ * added and tracks YouTube skipped as already present.
+ */
+internal fun classifyBatchAddResult(
+    chunkVideoIds: List<String>,
+    result: PlaylistAddResult,
+): BatchAddClassification = when (result) {
+    PlaylistAddResult.AlreadyInPlaylist -> BatchAddClassification(
+        addedVideoIds = emptySet(),
+        alreadyThereCount = chunkVideoIds.size,
+    )
+    is PlaylistAddResult.Added -> {
+        val added = when {
+            result.skippedDuplicates.isNotEmpty() ->
+                chunkVideoIds.filterNot { it in result.skippedDuplicates }.toSet()
+            result.addedVideoIds.isNotEmpty() ->
+                chunkVideoIds.filter { it in result.addedVideoIds }.toSet()
+            result.hasResultsArray -> emptySet()
+            else -> chunkVideoIds.toSet()
+        }
+        BatchAddClassification(
+            addedVideoIds = added,
+            alreadyThereCount = (chunkVideoIds.size - added.size).coerceAtLeast(0),
+        )
+    }
+}
+
+/**
+ * The songs of an open playlist page only when that page has no remaining
+ * continuation — a partially paged list cannot prove a track is absent.
+ */
+internal fun completeOpenPlaylistSongs(
+    detailStack: List<DetailPage>,
+    browseId: String,
+): List<Song>? {
+    val page = detailStack.firstOrNull { it.browseId == browseId } ?: return null
+    if (page.continuation != null) return null
+    return (page.songs as? UiState.Success)?.data
+}
