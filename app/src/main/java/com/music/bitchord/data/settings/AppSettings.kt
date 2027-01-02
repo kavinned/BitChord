@@ -916,6 +916,12 @@ object AppSettings {
     /** How many playlists [pinnedPlaylists] can hold at once. */
     const val MAX_PINNED_PLAYLISTS = 5
 
+    /**
+     * Browse ids (`VL…`) of playlists hidden from the Library tab and the
+     * add-to-playlist picker. Managed exclusively from Settings.
+     */
+    val hiddenPlaylists = MutableStateFlow<Set<String>>(emptySet())
+
     // ── Scrobbling ──────────────────────────────────────────────────────
 
     /** One release gate shared by the settings UI and the playback service. */
@@ -1447,6 +1453,7 @@ object AppSettings {
             webdavPassword.value,
         )
         pinnedPlaylists.value = readPinnedPlaylists()
+        hiddenPlaylists.value = readHiddenPlaylists()
         dropDiscordLoginFromAndroidIdentity()
         discordToken.value = authStore.discordToken.orEmpty()
         discordUsername.value = prefs.getString(KEY_DISCORD_USERNAME, "").orEmpty()
@@ -2683,6 +2690,25 @@ object AppSettings {
         return stored.split(",").filter { it.isNotBlank() }
     }
 
+    /** Hides or unhides [browseId] in Library and the add-to-playlist picker. */
+    fun setPlaylistHidden(browseId: String, hidden: Boolean) {
+        val normalized = com.music.bitchord.data.normalizePlaylistBrowseId(browseId)
+        if (normalized.isEmpty()) return
+        val current = hiddenPlaylists.value
+        val updated = if (hidden) current + normalized else current - normalized
+        if (updated == current) return
+        hiddenPlaylists.value = updated
+        prefs.edit().putString(KEY_HIDDEN_PLAYLISTS, updated.joinToString(",")).apply()
+    }
+
+    private fun readHiddenPlaylists(): Set<String> {
+        val stored = prefs.getString(KEY_HIDDEN_PLAYLISTS, null) ?: return emptySet()
+        return stored.split(",")
+            .map { com.music.bitchord.data.normalizePlaylistBrowseId(it) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
     /**
      * Signs out, once, a Discord login saved before the app identified as
      * Discord's web client.
@@ -2970,6 +2996,7 @@ private const val MAX_DETAIL_SONG_SORTS = 200
     private const val KEY_PROXY_USERNAME = "proxy_username"
     private const val KEY_PROXY_PASSWORD = "proxy_password"
     private const val KEY_PINNED_PLAYLISTS = "pinned_playlists"
+    private const val KEY_HIDDEN_PLAYLISTS = "hidden_playlists"
 
     private const val KEY_LASTFM_ENABLED = "lastfm_enabled"
     private const val KEY_LASTFM_USERNAME = "lastfm_username"
