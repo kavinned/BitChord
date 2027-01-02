@@ -56,7 +56,9 @@ fun QueuePlaylistPicker(
     }
 
     LaunchedEffect(Unit) {
-        if (selected.isEmpty()) cancel() else if (!device) viewModel.loadPlaylists()
+        if (selected.isEmpty()) cancel() else if (!device) {
+            viewModel.loadPlaylists(compatible.firstOrNull()?.videoId)
+        }
     }
     // Keep the transaction composed even though the picker is no longer drawn.
     if (submitted || finished || selected.isEmpty()) return

@@ -3849,7 +3849,7 @@ private fun BitChordApp(
                                             artworkUrl = song.thumbnailUrl,
                                             entityType = EntityType.TRACK,
                                         ))
-                                        viewModel.loadPlaylists()
+                                        viewModel.loadPlaylists(song.videoId)
                                         playlistTarget = song
                                     },
                                     onBrowseClick = { item ->
@@ -4907,7 +4907,7 @@ private fun BitChordApp(
                     if (song.localUri != null && (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))) {
                         offlinePlaylistTarget = song
                     } else {
-                        viewModel.loadPlaylists()
+                        viewModel.loadPlaylists(song.videoId)
                         playlistTarget = song
                     }
                 },
@@ -5984,9 +5984,11 @@ private fun BitChordApp(
                 onAddToPlaylists = if (target.type == BrowseType.ALBUM && target.browseId != null && signedIn) {
                     {
                         browseActions = null
-                        viewModel.loadPlaylists()
                         withBrowseSongs(target) { songs ->
-                            if (songs.isNotEmpty()) albumPlaylistTarget = target.copy(songs = songs)
+                            if (songs.isNotEmpty()) {
+                                viewModel.loadPlaylists(songs.first().videoId)
+                                albumPlaylistTarget = target.copy(songs = songs)
+                            }
                         }
                     }
                 } else {

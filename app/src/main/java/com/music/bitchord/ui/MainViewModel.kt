@@ -680,6 +680,7 @@ class MainViewModel(
         val account: Account?, val library: UiState<LibraryPage>,
         val history: UiState<List<Song>>, val playlists: List<UserPlaylist>,
         val owned: Map<String, Boolean>,
+        val playlistsAuthoritative: Boolean = false,
     )
     private val listenerCache = mutableMapOf<String, ListenerSnapshot>()
 
@@ -1033,14 +1034,55 @@ class MainViewModel(
     private val _playlistsLoading = MutableStateFlow(false)
     val playlistsLoading: StateFlow<Boolean> = _playlistsLoading.asStateFlow()
 
-    /** Re-fetched rather than cached for the session: playlists are edited here. */
-    fun loadPlaylists() {
-        if (!_signedIn.value || _playlistsLoading.value) return
+    private var playlistsJob: Job? = null
+    private var playlistsLoadSeq = 0L
+    /** True once [YtMusicRepository.addToPlaylistTargets] answered for this listener. */
+    private var playlistsAuthoritative = false
+
+    private fun libraryPlaylistItems(): List<ShelfItem> =
+        (_library.value as? UiState.Success)?.data?.shelves
+            ?.firstOrNull { it.title == YtMusicRepository.PLAYLISTS_SHELF }
+            ?.items.orEmpty()
+
+    /**
+     * Re-fetched rather than cached for the session: playlists are edited here.
+     *
+     * Uses `playlist/get_add_to_playlist` (which returns only playlists this
+     * account can add tracks to, excluding saved third-party playlists),
+     * falling back to `FEmusic_liked_playlists` only if the endpoint fails or
+     * returns no menu before an authoritative list has been loaded.
+     */
+    fun loadPlaylists(videoId: String? = null) {
+        if (!_signedIn.value) return
+        val ytVideoId = youtubeVideoIdOrNull(videoId)
+        if (_playlistsLoading.value && (ytVideoId == null || playlistsAuthoritative)) return
         val identity = listenerKey()
+        val loadToken = ++playlistsLoadSeq
+        playlistsJob?.cancel()
+        if (ytVideoId != null && !playlistsAuthoritative) {
+            _playlists.value = emptyList()
+        }
         _playlistsLoading.value = true
-        viewModelScope.launch {
-            YtMusicRepository.userPlaylists().onSuccess { if (identity == listenerKey()) _playlists.value = it }
-            if (identity == listenerKey()) _playlistsLoading.value = false
+        playlistsJob = viewModelScope.launch {
+            try {
+                val authoritative = YtMusicRepository.addToPlaylistTargets(ytVideoId).getOrNull()
+                if (identity != listenerKey() || loadToken != playlistsLoadSeq) return@launch
+                if (authoritative != null) {
+                    playlistsAuthoritative = true
+                    _playlists.value = enrichPlaylistMetadata(authoritative, libraryPlaylistItems())
+                } else if (!playlistsAuthoritative) {
+                    YtMusicRepository.userPlaylists().onSuccess { fallback ->
+                        if (identity == listenerKey() && loadToken == playlistsLoadSeq) {
+                            val knownOwned = _playlistOwned.value
+                            _playlists.value = fallback.filter { knownOwned[it.browseId] != false }
+                        }
+                    }
+                }
+            } finally {
+                if (identity == listenerKey() && loadToken == playlistsLoadSeq) {
+                    _playlistsLoading.value = false
+                }
+            }
         }
     }
 
@@ -4186,6 +4228,7 @@ class MainViewModel(
         val key = listenerKey() ?: return
         listenerCache[key] = ListenerSnapshot(
             _account.value, _library.value, _history.value, _playlists.value, _playlistOwned.value,
+            playlistsAuthoritative,
         )
     }
 
@@ -4212,6 +4255,9 @@ class MainViewModel(
         // A list still in flight for the listener being left must not keep the
         // next one from loading.
         _channelsLoading.value = false
+        playlistsJob?.cancel()
+        playlistsLoadSeq++
+        playlistsAuthoritative = false
         _playlistsLoading.value = false
         _playlists.value = emptyList()
         _playlistOwned.value = emptyMap()
@@ -4229,6 +4275,7 @@ class MainViewModel(
             _history.value = cached.history
             _playlists.value = cached.playlists
             _playlistOwned.value = cached.owned
+            playlistsAuthoritative = cached.playlistsAuthoritative
         }
     }
 
@@ -4283,6 +4330,9 @@ class MainViewModel(
         // them would show the next signed-in user someone else's hearts.
         likedSyncJob?.cancel()
         LikeState.clear()
+        playlistsJob?.cancel()
+        playlistsLoadSeq++
+        playlistsAuthoritative = false
         _playlistsLoading.value = false
         _playlists.value = emptyList()
         _playlistOwned.value = emptyMap()
@@ -4487,4 +4537,42 @@ internal fun completeOpenPlaylistSongs(
     val page = detailStack.firstOrNull { it.browseId == browseId } ?: return null
     if (page.continuation != null) return null
     return (page.songs as? UiState.Success)?.data
+}
+
+/**
+ * Fills missing artwork or blank subtitles on `playlist/get_add_to_playlist`
+ * rows from already-loaded library playlist cards without extra network calls.
+ */
+internal fun enrichPlaylistMetadata(
+    targets: List<UserPlaylist>,
+    libraryItems: List<ShelfItem>,
+): List<UserPlaylist> {
+    if (targets.isEmpty() || libraryItems.isEmpty()) return targets
+    val byBrowseId = libraryItems.mapNotNull { item ->
+        val browseId = item.browseId ?: return@mapNotNull null
+        browseId to item
+    }.toMap()
+    return targets.map { playlist ->
+        val card = byBrowseId[playlist.browseId] ?: return@map playlist
+        val thumb = playlist.thumbnailUrl ?: card.thumbnailUrl
+        val subtitle = playlist.subtitle.ifBlank { card.subtitle }
+        if (thumb == playlist.thumbnailUrl && subtitle == playlist.subtitle) {
+            playlist
+        } else {
+            playlist.copy(thumbnailUrl = thumb, subtitle = subtitle)
+        }
+    }
+}
+
+/** Trims [videoId] and drops addon/device identifiers that YouTube cannot inspect. */
+internal fun youtubeVideoIdOrNull(videoId: String?): String? {
+    val id = videoId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (id.startsWith("src:") ||
+        id.startsWith("local:") ||
+        id.startsWith("content://") ||
+        id.startsWith("file://")
+    ) {
+        return null
+    }
+    return id
 }
