@@ -3,6 +3,8 @@ package com.music.bitchord.data
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.innertube.InnertubeParser
+import com.music.bitchord.data.innertube.PlaylistAddResult
+import com.music.bitchord.data.innertube.PlaylistDedupeOption
 import com.music.bitchord.data.model.Account
 import com.music.bitchord.data.model.AccountChannel
 import com.music.bitchord.data.model.isExactArtistMatch
@@ -1101,8 +1103,9 @@ object YtMusicRepository {
     suspend fun addToPlaylist(
         playlistId: String,
         videoIds: List<String>,
-    ): Result<Map<String, String>> =
-        call("playlist:add") { Innertube.addToPlaylist(playlistId, videoIds) }
+        dedupe: PlaylistDedupeOption = PlaylistDedupeOption.CHECK,
+    ): Result<PlaylistAddResult> =
+        call("playlist:add") { Innertube.addToPlaylist(playlistId, videoIds, dedupe) }
 
     /** [entries] are (setVideoId, videoId) pairs — see [Song.setVideoId]. */
     suspend fun removeFromPlaylist(

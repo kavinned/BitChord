@@ -442,7 +442,7 @@ object Innertube {
             header("User-Agent", WEB_USER_AGENT)
             header("Accept-Language", acceptLanguageHeader)
             header("Cookie", session)
-            sapisidFrom(session)?.let { header("Authorization", sapisidHash(it)) }
+            authorizationHeader(session)?.let { header("Authorization", it) }
         }.bodyAsText()
 
         // The one value that must not be guessed. A shell that says it is
@@ -641,8 +641,8 @@ object Innertube {
                 cookie?.let { c ->
                     header("Cookie", c)
                     header("X-Goog-AuthUser", authUserFor(session))
-                    sapisidFrom(c)?.let {
-                        header("Authorization", sapisidHash(it, YOUTUBE_ORIGIN))
+                    authorizationHeader(c, YOUTUBE_ORIGIN)?.let {
+                        header("Authorization", it)
                     }
                 }
             }.bodyAsText()
@@ -951,7 +951,7 @@ object Innertube {
             header("Cookie", c)
             header("X-Goog-AuthUser", authUserFor(session))
             pageIdFor(session)?.let { header("X-Goog-PageId", it) }
-            sapisidFrom(c)?.let { header("Authorization", sapisidHash(it)) }
+            authorizationHeader(c)?.let { header("Authorization", it) }
         }
     }
 
@@ -1120,41 +1120,88 @@ object Innertube {
     }
 
     /**
-     * Adds tracks to a playlist, and reports the per-entry id each one landed
-     * under — video id to set-video-id, for the tracks the response named.
+     * Adds tracks to a playlist using YouTube Music's server-side duplicate
+     * handling ([dedupe]), reporting either minted per-entry ids or that
+     * YouTube refused the edit because the track is already in the playlist.
      *
      * Worth reading rather than discarding, because it is the only chance to
-     * learn it without re-fetching the whole playlist: a set-video-id is minted
-     * by this call, and it is what a later removal has to be expressed in (see
-     * [removeFromPlaylist]). A row added to a playlist already on screen is
-     * otherwise one the user can see but not take back out until the page is
-     * reopened.
+     * learn `setVideoId` without re-fetching the whole playlist: a set-video-id
+     * is minted by this call, and it is what a later removal has to be
+     * expressed in (see [removeFromPlaylist]).
      *
-     * Absences are normal and not an error — the add still happened; only the
-     * id for undoing it is unknown.
+     * Absences in `playlistEditResults` are normal and not an error — the add
+     * still happened; only the id for undoing it is unknown.
      */
-    suspend fun addToPlaylist(playlistId: String, videoIds: List<String>): Map<String, String> {
-        val response = editPlaylist(playlistId) {
-            videoIds.forEach { videoId ->
-                addJsonObject {
-                    put("action", "ACTION_ADD_VIDEO")
-                    put("addedVideoId", videoId)
+    suspend fun addToPlaylist(
+        playlistId: String,
+        videoIds: List<String>,
+        dedupe: PlaylistDedupeOption = PlaylistDedupeOption.CHECK,
+    ): PlaylistAddResult {
+        requireSession()
+        val response = postMusic("browse/edit_playlist") {
+            // The edit endpoint takes the raw id; `VL` is the browse prefix.
+            put("playlistId", playlistId.removePrefix("VL"))
+            putJsonArray("actions") {
+                videoIds.forEach { videoId ->
+                    addJsonObject {
+                        put("action", "ACTION_ADD_VIDEO")
+                        put("addedVideoId", videoId)
+                        put("dedupeOption", dedupe.apiValue)
+                    }
                 }
             }
         }
-        return (response["playlistEditResults"] as? JsonArray)
-            .orEmpty()
-            .mapNotNull { result ->
-                val added = (result as? JsonObject)
-                    ?.get("playlistEditVideoAddedResultData") as? JsonObject
-                    ?: return@mapNotNull null
+        return parsePlaylistAddResponse(response)
+    }
+
+    /**
+     * Interprets a `browse/edit_playlist` answer for `ACTION_ADD_VIDEO`.
+     *
+     * YouTube answers a duplicate with HTTP 200 and `"status": "STATUS_FAILED"`,
+     * attaching an "Add anyway" retry command whose action carries
+     * `dedupeOption` (`DEDUPE_OPTION_SKIP` / `DEDUPE_OPTION_DROP_DUPLICATE`) —
+     * a language-independent marker that distinguishes duplicates from real
+     * refusals such as editing a saved playlist you do not own.
+     */
+    internal fun parsePlaylistAddResponse(response: JsonObject): PlaylistAddResult {
+        val status = response["status"]?.jsonPrimitive?.contentOrNull
+        if (status != null && status != "STATUS_SUCCEEDED") {
+            if (isDuplicatePlaylistEdit(response)) return PlaylistAddResult.AlreadyInPlaylist
+            error("YouTube Music refused the edit ($status)")
+        }
+        val results = response["playlistEditResults"] as? JsonArray
+        val setVideoIds = LinkedHashMap<String, String>()
+        val addedVideoIds = LinkedHashSet<String>()
+        val skippedDuplicates = LinkedHashSet<String>()
+        results.orEmpty().forEach { entry ->
+            val obj = entry as? JsonObject ?: return@forEach
+            val added = obj["playlistEditVideoAddedResultData"] as? JsonObject
+            if (added != null) {
                 val videoId = (added["videoId"] as? JsonPrimitive)?.contentOrNull
-                    ?: return@mapNotNull null
                 val setVideoId = (added["setVideoId"] as? JsonPrimitive)?.contentOrNull
-                    ?: return@mapNotNull null
-                videoId to setVideoId
+                if (videoId != null) {
+                    addedVideoIds += videoId
+                    if (setVideoId != null) setVideoIds[videoId] = setVideoId
+                }
             }
-            .toMap()
+            val skipped = obj["playlistEditVideoSkippedResultData"] as? JsonObject
+            if (skipped != null) {
+                (skipped["videoId"] as? JsonPrimitive)?.contentOrNull?.let { skippedDuplicates += it }
+            }
+        }
+        return PlaylistAddResult.Added(
+            setVideoIds = setVideoIds,
+            addedVideoIds = addedVideoIds,
+            skippedDuplicates = skippedDuplicates,
+            hasResultsArray = results != null,
+        )
+    }
+
+    private fun isDuplicatePlaylistEdit(response: JsonObject): Boolean {
+        val actions = response["actions"] ?: return false
+        val dedupeOption = findString(actions, "dedupeOption")
+        return dedupeOption == PlaylistDedupeOption.SKIP.apiValue ||
+            dedupeOption == PlaylistDedupeOption.DROP_DUPLICATE.apiValue
     }
 
     /**
@@ -1249,7 +1296,7 @@ object Innertube {
                     // [SessionScope].
                     header("X-Goog-AuthUser", authUserFor(session))
                     pageIdFor(session)?.let { header("X-Goog-PageId", it) }
-                    sapisidFrom(c)?.let { header("Authorization", sapisidHash(it)) }
+                    authorizationHeader(c)?.let { header("Authorization", it) }
                 }
                 setBody(
                     buildJsonObject {
@@ -1366,7 +1413,20 @@ object Innertube {
      * origin-scoped hash is documented against, then the third-party form, then
      * the first-party one.
      */
-    private fun sapisidFrom(cookieHeader: String): String? {
+    /**
+     * Builds Google's SAPISID Authorization header from every signing cookie
+     * present in [cookieHeader] (`SAPISIDHASH`, `SAPISID1PHASH`, `SAPISID3PHASH`).
+     *
+     * Sending every matching scheme mirrors Chrome and yt-dlp: partitioned or
+     * `__Secure-`-only WebView sessions may carry only `__Secure-1PAPISID` /
+     * `__Secure-3PAPISID`, and write endpoints can reject a single-scheme header
+     * when the 1P/3P hashes are omitted.
+     */
+    internal fun authorizationHeader(
+        cookieHeader: String,
+        origin: String = MUSIC_ORIGIN,
+        timestampSeconds: Long = System.currentTimeMillis() / 1000,
+    ): String? {
         val jar = cookieHeader.split(';')
             .mapNotNull { entry ->
                 val name = entry.substringBefore('=').trim()
@@ -1374,17 +1434,55 @@ object Innertube {
                 if (name.isEmpty() || value.isEmpty()) null else name to value
             }
             .toMap()
-        return SAPISID_NAMES.firstNotNullOfOrNull { jar[it] }
+        val sapisid = jar["SAPISID"] ?: jar["__Secure-3PAPISID"]
+        val sapisid1p = jar["__Secure-1PAPISID"]
+        val sapisid3p = jar["__Secure-3PAPISID"]
+        val parts = buildList {
+            if (sapisid != null) add(sapisidHash("SAPISIDHASH", sapisid, origin, timestampSeconds))
+            if (sapisid1p != null) add(sapisidHash("SAPISID1PHASH", sapisid1p, origin, timestampSeconds))
+            if (sapisid3p != null) add(sapisidHash("SAPISID3PHASH", sapisid3p, origin, timestampSeconds))
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
-    private val SAPISID_NAMES =
-        listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
-
-    private fun sapisidHash(sapisid: String, origin: String = MUSIC_ORIGIN): String {
-        val timestamp = System.currentTimeMillis() / 1000
+    private fun sapisidHash(
+        scheme: String,
+        sapisid: String,
+        origin: String,
+        timestamp: Long,
+    ): String {
         val digest = MessageDigest.getInstance("SHA-1")
             .digest("$timestamp $sapisid $origin".toByteArray())
             .joinToString("") { "%02x".format(Locale.ROOT, it) }
-        return "SAPISIDHASH ${timestamp}_$digest"
+        return "$scheme ${timestamp}_$digest"
     }
+}
+
+/** How YouTube Music's `browse/edit_playlist` handles tracks already in a playlist. */
+enum class PlaylistDedupeOption(val apiValue: String) {
+    /** Refuse the edit if any track is already in the playlist. */
+    CHECK("DEDUPE_OPTION_CHECK"),
+    /** Drop tracks already in the playlist and append only the new ones. */
+    DROP_DUPLICATE("DEDUPE_OPTION_DROP_DUPLICATE"),
+    /** Skip duplicate checking and append unconditionally. */
+    SKIP("DEDUPE_OPTION_SKIP"),
+}
+
+/** Outcome of an `ACTION_ADD_VIDEO` playlist edit. */
+sealed interface PlaylistAddResult {
+    /**
+     * Edit succeeded. [setVideoIds] maps videoId -> minted setVideoId for entries
+     * YouTube named; [addedVideoIds] names every added videoId even when a
+     * setVideoId was omitted; [skippedDuplicates] names any entries explicitly
+     * reported as skipped duplicates.
+     */
+    data class Added(
+        val setVideoIds: Map<String, String>,
+        val addedVideoIds: Set<String> = setVideoIds.keys,
+        val skippedDuplicates: Set<String> = emptySet(),
+        val hasResultsArray: Boolean = true,
+    ) : PlaylistAddResult
+
+    /** YouTube refused the add because the track (or batch) is already present. */
+    data object AlreadyInPlaylist : PlaylistAddResult
 }
