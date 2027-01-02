@@ -53,6 +53,9 @@ sealed interface AppRoute {
     /** A Settings choice with more options than its row can show, as a page. */
     data class SettingsChoice(val choice: SettingsChoiceKind) : AppRoute
 
+    /** Settings → Library → Hidden playlists. */
+    data object HiddenPlaylists : AppRoute
+
     /** The Equalizer's list of preset curves. */
     data object EqualizerPresets : AppRoute
 }
@@ -222,6 +225,7 @@ private fun AppRoute.saveKey(): String? = when (this) {
     AppRoute.Sources -> "Sources"
     AppRoute.ListenTogether -> "ListenTogether"
     AppRoute.WearOs -> "WearOs"
+    AppRoute.HiddenPlaylists -> "HiddenPlaylists"
     AppRoute.Equalizer -> "Equalizer"
     AppRoute.EqualizerPresets -> "EqualizerPresets"
     AppRoute.Replay -> "Replay"
@@ -246,6 +250,7 @@ private fun routeOf(key: String): AppRoute? {
         "Sources" -> AppRoute.Sources
         "ListenTogether" -> AppRoute.ListenTogether
         "WearOs" -> AppRoute.WearOs
+        "HiddenPlaylists" -> AppRoute.HiddenPlaylists
         "Equalizer" -> AppRoute.Equalizer
         "EqualizerPresets" -> AppRoute.EqualizerPresets
         "Replay" -> AppRoute.Replay

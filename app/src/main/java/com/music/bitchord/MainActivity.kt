@@ -161,6 +161,7 @@ import com.music.bitchord.data.model.isUnresolvedSpotify
 import com.music.bitchord.data.model.openableArtists
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.model.withoutVideos
+import com.music.bitchord.data.filterHiddenPlaylists
 import com.music.bitchord.data.model.UserPlaylist
 import com.music.bitchord.data.model.EntityType
 import com.music.bitchord.data.model.SearchHistoryEntity
@@ -185,6 +186,7 @@ import com.music.bitchord.ui.navigation.AppRoute
 import com.music.bitchord.ui.screens.EqualizerPresetPage
 import com.music.bitchord.ui.screens.SettingsChoicePage
 import com.music.bitchord.ui.components.SpotifyImportAlert
+import com.music.bitchord.ui.screens.HiddenPlaylistsScreen
 import com.music.bitchord.ui.screens.WearOsScreen
 import com.music.bitchord.ui.screens.DriveBackupScreen
 import com.music.bitchord.ui.screens.DriveDevicesScreen
@@ -1093,6 +1095,10 @@ private fun BitChordApp(
     val qualityUpgradesInFlight by NerdStats.racingLossless.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistsLoading by viewModel.playlistsLoading.collectAsStateWithLifecycle()
+    val hiddenPlaylists by AppSettings.hiddenPlaylists.collectAsStateWithLifecycle()
+    val visiblePlaylists = remember(playlists, hiddenPlaylists) {
+        filterHiddenPlaylists(playlists, hiddenPlaylists)
+    }
 
     // The Downloads page is a snapshot of the folder, taken when it was opened.
     // Saving a track or deleting one while it is on screen changes what belongs
@@ -3357,6 +3363,16 @@ private fun BitChordApp(
                                 )
                             } else if (pageRoute == AppRoute.WearOs) {
                                 WearOsScreen(contentPadding = listPadding)
+                            } else if (pageRoute == AppRoute.HiddenPlaylists) {
+                                HiddenPlaylistsScreen(
+                                    signedIn = signedIn,
+                                    libraryState = libraryState,
+                                    pickerPlaylists = playlists,
+                                    playlistsLoading = playlistsLoading,
+                                    onLoadLibrary = viewModel::loadLibrary,
+                                    onLoadPlaylists = { viewModel.loadPlaylists() },
+                                    contentPadding = listPadding,
+                                )
                             } else if (pageRoute == AppRoute.DriveBackup) {
                                 DriveBackupScreen(
                                     contentPadding = listPadding,
@@ -3436,6 +3452,7 @@ private fun BitChordApp(
                                     onAppLanguage = { showAppLanguage = true },
                                     onEditSignatureApi = { editingSignatureApi = true },
                                     onEditProxy = { showProxyEditor = true },
+                                    onHiddenPlaylists = { navigator.push(AppRoute.HiddenPlaylists) },
                                     onConfirmBitPerfect = { confirmBitPerfect = it },
                                     onConfirmFixedVolume = { confirmFixedVolume = true },
                                     contentPadding = listPadding,
@@ -4141,6 +4158,7 @@ private fun BitChordApp(
                             AppRoute.Sources -> stringResource(R.string.sources)
                             AppRoute.ListenTogether -> stringResource(R.string.listen_together)
                             AppRoute.WearOs -> stringResource(R.string.wear_os_page_title)
+                            AppRoute.HiddenPlaylists -> stringResource(R.string.hidden_playlists)
                             AppRoute.DriveBackup -> stringResource(R.string.drive_backup_title)
                             AppRoute.DriveDevices -> stringResource(R.string.drive_devices_title)
                             AppRoute.Equalizer -> stringResource(R.string.equalizer)
@@ -5787,7 +5805,7 @@ private fun BitChordApp(
                 creatingPlaylist = false
             }
             PlaylistPickerSheet(
-                playlists = playlists,
+                playlists = visiblePlaylists,
                 loading = playlistsLoading,
                 song = target,
                 startCreating = target == null,
@@ -5824,7 +5842,7 @@ private fun BitChordApp(
 
         albumPlaylistTarget?.let { target ->
             PlaylistPickerSheet(
-                playlists = playlists,
+                playlists = visiblePlaylists,
                 loading = playlistsLoading,
                 song = target.songs.firstOrNull(),
                 headerTitle = target.title,

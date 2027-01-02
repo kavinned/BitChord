@@ -120,6 +120,7 @@ fun LibraryScreen(
     showTitle: Boolean = true,
 ) {
     val pinnedPlaylists by AppUi.host.pinnedPlaylists.collectAsStateWithLifecycle()
+    val hiddenPlaylists by AppUi.host.hiddenPlaylists.collectAsStateWithLifecycle()
     val onDevice = stringResource(Res.string.on_device)
     PullToRefresh(
         refreshing = refreshing,
@@ -147,7 +148,13 @@ fun LibraryScreen(
                     LibraryFilterChips(
                         shelves = state.data.shelves,
                         onOpen = { shelf ->
-                            onShowAll(if (shelf.title == PLAYLISTS) shelf.pinnedFirst(pinnedPlaylists) else shelf)
+                            onShowAll(
+                                if (shelf.title == PLAYLISTS) {
+                                    shelf.withoutHidden(hiddenPlaylists).pinnedFirst(pinnedPlaylists)
+                                } else {
+                                    shelf
+                                },
+                            )
                         },
                     )
                 }
@@ -215,7 +222,7 @@ fun LibraryScreen(
                     shelves.forEach { shelf ->
                         item(key = "shelf:${shelf.title}") {
                             if (shelf.title == PLAYLISTS) {
-                                val pinnedFirst = shelf.pinnedFirst(pinnedPlaylists)
+                                val pinnedFirst = shelf.withoutHidden(hiddenPlaylists).pinnedFirst(pinnedPlaylists)
                                 PlaylistShelf(
                                     shelf = pinnedFirst,
                                     onItemClick = onShelfItemClick,
@@ -446,11 +453,13 @@ fun LibraryGridPage(
     // pin toggled from this page's own long-press menu must move the card
     // immediately rather than waiting for the row underneath to be revisited.
     val pinnedPlaylists by AppUi.host.pinnedPlaylists.collectAsStateWithLifecycle()
+    val hiddenPlaylists by AppUi.host.hiddenPlaylists.collectAsStateWithLifecycle()
     val librarySort by AppUi.host.librarySort.collectAsStateWithLifecycle()
     // Pinning wins over the default order, but an explicit sort is a stronger,
     // more deliberate signal than a pin and is left to reorder the whole grid,
     // pinned cards included.
-    val sortedShelf = shelf.pinnedFirst(pinnedPlaylists).sortedForLibrary(librarySort)
+    val visibleShelf = if (shelf.title == PLAYLISTS) shelf.withoutHidden(hiddenPlaylists) else shelf
+    val sortedShelf = visibleShelf.pinnedFirst(pinnedPlaylists).sortedForLibrary(librarySort)
     if (usesSpotifyStylePage(shelf)) {
         SpotifyStyleLibraryPage(
             shelf = sortedShelf,
@@ -508,6 +517,11 @@ fun LibraryGridPage(
  * A no-op on any shelf that isn't Playlists: [pinned] only ever holds playlist
  * browse ids, so an album or artist shelf never has a card that matches.
  */
+private fun HomeShelf.withoutHidden(hidden: Set<String>): HomeShelf {
+    if (hidden.isEmpty()) return this
+    return copy(items = items.filterNot { it.browseId != null && it.browseId in hidden })
+}
+
 private fun HomeShelf.pinnedFirst(pinned: List<String>): HomeShelf {
     if (pinned.isEmpty()) return this
     val byId = items.filter { it.browseId != null }.associateBy { it.browseId }

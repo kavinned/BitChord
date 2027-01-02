@@ -218,6 +218,8 @@ fun SettingsScreen(
     onEditSignatureApi: () -> Unit,
     /** Opens the app-wide proxy editor, under Network. */
     onEditProxy: () -> Unit = {},
+    /** Opens Settings → Library → Hidden playlists. */
+    onHiddenPlaylists: () -> Unit = {},
     /**
      * Asks before [mode] is turned on: it hands volume to the DAC at full
      * scale. Shown in the app's frosted alert, which needs the app's blur.
@@ -314,6 +316,7 @@ fun SettingsScreen(
     val playingDolbyAtmos = playingFormat?.isDolbyAtmos == true
     val cacheLimitBytes by AppSettings.audioCacheLimitBytes.collectAsStateWithLifecycle()
     val showCacheFolder by AppSettings.showCacheFolder.collectAsStateWithLifecycle()
+    val hiddenPlaylists by AppSettings.hiddenPlaylists.collectAsStateWithLifecycle()
     val downloadQuality by AppSettings.downloadQuality.collectAsStateWithLifecycle()
     val wifiOnlyDownloads by AppSettings.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val exportDownloads by AppSettings.exportDownloads.collectAsStateWithLifecycle()
@@ -1247,6 +1250,24 @@ fun SettingsScreen(
                         )
                     },
                     onClick = { AppSettings.setSquareVideoThumbnails(!squareVideoThumbnails) },
+                )
+            }
+            val hiddenPlaylistsTitle = stringResource(R.string.hidden_playlists)
+            val hiddenPlaylistsSubtitle = if (hiddenPlaylists.isEmpty()) {
+                stringResource(R.string.hidden_playlists_subtitle)
+            } else {
+                context.resources.getQuantityString(
+                    R.plurals.hidden_playlists_count,
+                    hiddenPlaylists.size,
+                    hiddenPlaylists.size,
+                )
+            }
+            row(hiddenPlaylistsTitle, "hide", "hidden", "playlist", "video", "library", "picker") {
+                SettingsRow(
+                    icon = SfIcons.VisibilityOff,
+                    title = hiddenPlaylistsTitle,
+                    subtitle = hiddenPlaylistsSubtitle,
+                    onClick = onHiddenPlaylists,
                 )
             }
         }

@@ -1672,4 +1672,20 @@
     <string name="locate_current_track">Locate playing track</string>
     <string name="locating_track">Locating track&#8230;</string>
     <string name="playlists_updated">Playlists updated</string>
+    <string name="hidden_playlists">Hidden playlists</string>
+    <string name="hidden_playlists_subtitle">Hide playlists from Library and the playlist picker</string>
+    <plurals name="hidden_playlists_count">
+        <item quantity="one">%1$d hidden</item>
+        <item quantity="other">%1$d hidden</item>
+    </plurals>
+    <string name="hidden_playlists_group_hidden">Hidden</string>
+    <string name="hidden_playlists_group_shown">Playlists</string>
+    <string name="hidden_playlists_sign_in">Sign in to YouTube Music to manage hidden playlists.</string>
+    <string name="hidden_playlists_loading">Loading playlists&#8230;</string>
+    <string name="hidden_playlists_empty">No playlists found.</string>
+    <string name="playlist_tag_song">Song</string>
+    <string name="playlist_tag_video">Video</string>
+    <string name="playlist_tag_mixed">Mixed</string>
+    <string name="playlist_tag_checking">Checking&#8230;</string>
+    <string name="hidden_playlists_footer">Hidden playlists stay out of Library and the add-to-playlist picker, but can still be opened from search or direct links. Tags are based on each playlist\'s first page of tracks (songs vs videos).</string>
 </resources>

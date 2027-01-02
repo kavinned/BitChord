@@ -10,8 +10,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.music.bitchord.R
 import com.music.bitchord.data.OfflinePlaylists
+import com.music.bitchord.data.filterHiddenPlaylists
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.UserPlaylist
+import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.MainViewModel
 
 /**
@@ -79,7 +81,11 @@ fun QueuePlaylistPicker(
             }
         }
     } else {
-        viewModel.playlists.collectAsState().value
+        val hiddenPlaylists by AppSettings.hiddenPlaylists.collectAsState()
+        val allPlaylists by viewModel.playlists.collectAsState()
+        remember(allPlaylists, hiddenPlaylists) {
+            filterHiddenPlaylists(allPlaylists, hiddenPlaylists)
+        }
     }
     val loading = if (device) false else viewModel.playlistsLoading.collectAsState().value
 
